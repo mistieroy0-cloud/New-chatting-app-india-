@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Friend - Premium Connect</title>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
+    <style>
+        :root { --primary: #075E54; --secondary: #25D366; --bg: #f4f7f6; }
+        body { margin: 0; font-family: 'Segoe UI', sans-serif; background: var(--bg); }
+        .hidden { display: none !important; }
+        .header { background: var(--primary); color: white; padding: 15px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 1000; }
+        .card { background: white; margin: 10px; padding: 15px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
+        .btn { border: none; padding: 12px; border-radius: 25px; cursor: pointer; font-weight: bold; width: 100%; transition: 0.3s; }
+        
+        /* Call UI */
+        #call-ui { position: fixed; inset: 0; background: radial-gradient(circle, #128C7E, #000); color: white; z-index: 9999; display: none; flex-direction: column; align-items: center; justify-content: space-around; padding: 50px 0; }
+        .avatar { width: 130px; height: 130px; border-radius: 50%; background: #444; border: 4px solid var(--secondary); animation: pulse 2s infinite; }
+        @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(37, 211, 102, 0.4); } 70% { box-shadow: 0 0 0 20px rgba(37, 211, 102, 0); } 100% { box-shadow: 0 0 0 0 rgba(37, 211, 102, 0); } }
+
+        /* QR Display */
+        #recharge-modal img { width: 100%; max-width: 280px; border-radius: 10px; margin: 15px 0; border: 2px solid var(--primary); }
+    </style>
+</head>
+<body>
+
+<div id="app-main">
+    <div class="header">
+        <span>Friend</span>
+        <button onclick="alert('App Downloading...')" style="background:white; color:var(--primary); border:none; padding:5px 12px; border-radius:20px; font-size:12px; font-weight:bold;">APP DOWNLOAD</button>
+    </div>
+
+    <div class="card" style="text-align:center;">
+        <p style="margin:0; color:#666;">Balance</p>
+        <h2 style="margin:5px 0; color:var(--primary);">₹ <span id="val-wallet">0.00</span></h2>
+        <div id="male-btns" class="hidden">
+            <button class="btn" style="background:var(--secondary); color:white;" onclick="openRecharge()">RECHARGE NOW (₹)</button>
+        </div>
+        <div id="female-btns" class="hidden">
+            <button class="btn" style="background:#f39c12; color:white;" onclick="openWithdraw()">WITHDRAW FUNDS</button>
+        </div>
+    </div>
+
+    <div id="user-list" style="padding:10px;"></div>
+</div>
+
+<div id="recharge-modal" class="hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.9); z-index:8000; color:white; text-align:center; padding:40px 20px;">
+    <h3>Admin QR Code (Pay via UPI)</h3>
+    <img id="display-qr-img" src="">
+    <p>Upload Payment Screenshot</p>
+    <input type="file" id="ss-upload" style="margin:10px 0;">
+    <button class="btn" style="background:var(--secondary); color:white;" onclick="notifyRecharge()">I HAVE PAID</button>
+    <button onclick="this.parentElement.classList.add('hidden')" style="background:none; border:none; color:red; margin-top:20px;">CANCEL</button>
+</div>
+
+<div id="call-ui">
+    <div style="text-align:center;">
+        <div class="avatar">👤</div>
+        <h2 id="call-target-name">User Name</h2>
+        <div id="timer-box" style="background:rgba(255,255,255,0.2); padding:5px 15px; border-radius:20px;">00:00</div>
+    </div>
+    <div style="display:flex; gap:40px;">
+        <button id="ans-btn" class="btn" style="background:var(--secondary); width:75px; height:75px; border-radius:50%; font-size:25px;" onclick="answerCall()">📞</button>
+        <button class="btn" style="background:#ff3b30; width:75px; height:75px; border-radius:50%; font-size:25px;" onclick="endCall()">✖</button>
+    </div>
+</div>
+
+<script>
+    // --- FIREBASE CONFIG ---
+    const firebaseConfig = {
+        apiKey: "AIzaSyATxne5IejhbvXQ4nRAI_ggfR1LzSrx1Fo",
+        databaseURL: "https://sasta-bazaar-5a1f6-default-rtdb.firebaseio.com",
+        projectId: "sasta-bazaar-5a1f6"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    let myId = localStorage.getItem('friend_id') || "user_" + Date.now();
+    localStorage.setItem('friend_id', myId);
+    let myData, billingInt, sec = 0;
+
+    // --- INIT APP ---
+    db.ref('users/'+myId).on('value', s => {
+        myData = s.val();
+        if(myData) {
+            document.getElementById('val-wallet').innerText = myData.wallet.toFixed(2);
+            document.getElementById(myData.role + '-btns').classList.remove('hidden');
+        } else {
+            // Default Registration for demo
+            db.ref('users/'+myId).set({name: "User", role: "male", wallet: 0, status: "online", active: true});
+        }
+    });
+
+    // Incoming Call Listener
+    db.ref('calls/'+myId).on('value', s => {
+        const call = s.val();
+        if(call && call.status === 'ringing') {
+            document.getElementById('call-ui').style.display = 'flex';
+            document.getElementById('call-target-name').innerText = call.fromName;
+            document.getElementById('ans-btn').style.display = (call.from === myId) ? 'none' : 'block';
+        } else if(!call) { 
+            document.getElementById('call-ui').style.display = 'none';
+            clearInterval(billingInt);
+        }
+    });
+
+    // --- AUTO BILLING SYSTEM ---
+    function startBilling() {
+        billingInt = setInterval(() => {
+            sec++;
+            document.getElementById('timer-box').innerText = Math.floor(sec/60) + ":" + (sec%60).toString().padStart(2,'0');
+            
+            // Every 1 Minute (60 Seconds)
+            if(sec % 60 === 0) {
+                db.ref('calls/'+myId).once('value', snapshot => {
+                    const info = snapshot.val();
+                    if(!info) return;
+
+                    const boy = (myData.role === 'male') ? myId : info.from;
+                    const girl = (myData.role === 'female') ? myId : info.from;
+
+                    // Deduct ₹3 from Boy
+                    db.ref('users/'+boy+'/wallet').transaction(w => {
+                        if(w < 3) { endCall(); return w; }
+                        return w - 3;
+                    });
+                    // Add ₹0.50 to Girl
+                    db.ref('users/'+girl+'/wallet').transaction(w => (w || 0) + 0.50);
+                });
+            }
+        }, 1000);
+    }
+
+    // --- RECHARGE & QR ---
+    function openRecharge() {
+        db.ref('app_settings/qr_photo').once('value', s => {
+            document.getElementById('display-qr-img').src = s.val() || "https://via.placeholder.com/300?text=Wait+for+Admin+QR";
+            document.getElementById('recharge-modal').classList.remove('hidden');
+        });
+    }
+
+    function notifyRecharge() {
+        db.ref('admin_notif').push({ type: 'recharge', name: myData.name, id: myId, time: Date.now() });
+        alert("Notification sent to Admin! ₹ Balance will be added soon.");
+        document.getElementById('recharge-modal').classList.add('hidden');
+    }
+
+    // --- WITHDRAW ---
+    function openWithdraw() {
+        const upi = prompt("Enter your UPI ID / PhonePe Number:");
+        if(!upi) return;
+        
+        db.ref('admin_notif').push({ type: 'withdraw', name: myData.name, amount: myData.wallet, upi: upi });
+        db.ref('users/'+myId+'/wallet').set(0); 
+        alert("Withdrawal request sent. Wallet reset to ₹0.00");
+    }
+
+    function answerCall() {
+        navigator.mediaDevices.getUserMedia({audio:true}).then(() => {
+            db.ref('calls/'+myId).update({status: 'connected'});
+            startBilling();
+        });
+    }
+
+    function endCall() {
+        db.ref('calls/'+myId).remove();
+        location.reload();
+    }
+</script>
+</body>
+</html>
